@@ -1,75 +1,185 @@
-import pandas as pd
 import os
+import pandas as pd
 
-def prepare_customers():
-    print("Loading raw customers data...")
-    df = pd.read_csv('data/raw/customers.csv')
+# =====================================================
+# LOAD DATA
+# =====================================================
 
-    # ============================
-    # 1. Standardize text columns
-    # ============================
-    text_cols = [
-        'customer_id', 'customer_type', 'industry_segment',
-        'city', 'state', 'region', 'branch_id', 'payment_terms'
-    ]
+print("Starting Customer Data Preparation...")
 
-    for col in text_cols:
-        df[col] = df[col].str.title()
+customers = pd.read_csv(
+    "data/raw/customers.csv"
+)
 
-    # ============================
-    # 2. Convert date columns
-    # ============================
-    df['customer_since'] = pd.to_datetime(df['customer_since'], errors='coerce')
-    df['last_purchase_date'] = pd.to_datetime(df['last_purchase_date'], errors='coerce')
+print("\n=== INFO ===")
+print(customers.info())
 
-    # ============================
-    # 3. Derived metrics
-    # ============================
+print("\n=== MISSING VALUES ===")
+print(customers.isnull().sum())
 
-    # A. Customer tenure (in years)
-    df['customer_tenure_years'] = (
-        (pd.Timestamp.today() - df['customer_since']).dt.days / 365
-    )
+print("\n=== SAMPLE DATA ===")
+print(customers.head())
 
-    # B. Days since last purchase
-    df['days_since_last_purchase'] = (
-        (pd.Timestamp.today() - df['last_purchase_date']).dt.days
-    )
+# =====================================================
+# STANDARDISE TEXT COLUMNS
+# =====================================================
 
-    # C. Credit utilization %
-    df['credit_utilization_pct'] = (
-        df['current_balance'] / df['credit_limit']
-    )
+text_cols = [
+    "customer_id",
+    "customer_type",
+    "industry_segment",
+    "city",
+    "state",
+    "region",
+    "branch_id",
+    "payment_terms"
+]
 
-    # D. Average purchase value
-    df['avg_purchase_value'] = (
-        df['total_purchase_value'] / df['customer_tenure_years'].replace(0, 1)
-    )
+for col in text_cols:
+    customers[col] = customers[col].astype(str).str.title()
 
-    # ============================
-    # 4. Remove duplicates
-    # ============================
-    df.drop_duplicates(inplace=True)
+# =====================================================
+# DATE CONVERSIONS
+# =====================================================
 
-    # ============================
-    # 5. Validation checks
-    # ============================
-    print("\n=== DUPLICATE CUSTOMER IDs ===")
-    print(df['customer_id'].duplicated().sum())
+customers["customer_since"] = pd.to_datetime(
+    customers["customer_since"],
+    errors="coerce"
+)
 
-    print("\n=== REGION VALUES ===")
-    print(df['region'].unique())
+customers["last_purchase_date"] = pd.to_datetime(
+    customers["last_purchase_date"],
+    errors="coerce"
+)
 
-    print("\n=== DATE CONVERSION CHECK ===")
-    print(df[['customer_since', 'last_purchase_date']].head())
+print("\n=== DATE CHECK ===")
+print(
+    customers[
+        ["customer_since", "last_purchase_date"]
+    ].head()
+)
 
-    # ============================
-    # 6. Save processed file
-    # ============================
-    os.makedirs('../data/processed', exist_ok=True)
-    df.to_csv('data/processed/customers.csv', index=False)
+# =====================================================
+# CREATE SNAPSHOT DATE
+# =====================================================
 
-    print("\nProcessed customers.csv saved to data/processed/")
+snapshot_date = (
+    customers["last_purchase_date"].max()
+)
 
-if __name__ == "__main__":
-    prepare_customers()
+print(f"\nSnapshot Date: {snapshot_date}")
+
+# =====================================================
+# CUSTOMER TENURE
+# =====================================================
+
+customers["customer_tenure_years"] = (
+    (
+        snapshot_date -
+        customers["customer_since"]
+    ).dt.days.clip(lower=1)
+    / 365
+)
+
+# =====================================================
+# RECENCY
+# =====================================================
+
+customers["days_since_last_purchase"] = (
+    snapshot_date -
+    customers["last_purchase_date"]
+).dt.days.clip(lower=0)
+
+# =====================================================
+# CREDIT UTILISATION
+# =====================================================
+
+customers["credit_utilization_pct"] = (
+    customers["current_balance"]
+    /
+    customers["credit_limit"]
+)
+
+# =====================================================
+# AVERAGE PURCHASE VALUE
+# =====================================================
+
+customers["avg_purchase_value"] = (
+    customers["total_purchase_value"]
+    /
+    customers["customer_tenure_years"].replace(0, 1)
+)
+
+# =====================================================
+# REMOVE DUPLICATES
+# =====================================================
+
+customers.drop_duplicates(inplace=True)
+
+print("\n=== DUPLICATE CUSTOMER IDS ===")
+print(
+    customers["customer_id"]
+    .duplicated()
+    .sum()
+)
+
+# =====================================================
+# VALIDATION CHECKS
+# =====================================================
+
+print("\n=== REGION VALUES ===")
+print(customers["region"].unique())
+
+print("\n=== RECENCY SUMMARY ===")
+print(
+    customers["days_since_last_purchase"]
+    .describe()
+)
+
+print("\n=== CUSTOMER TENURE SUMMARY ===")
+print(
+    customers["customer_tenure_years"]
+    .describe()
+)
+
+print("\n=== NUMERIC SUMMARY ===")
+
+numeric_cols = [
+    "credit_limit",
+    "current_balance",
+    "total_purchase_value",
+    "customer_rating"
+]
+
+print(
+    customers[numeric_cols]
+    .describe()
+)
+
+# =====================================================
+# SAVE OUTPUT
+# =====================================================
+
+os.makedirs(
+    "../data/processed",
+    exist_ok=True
+)
+
+customers.to_csv(
+    "../data/processed/customers.csv",
+    index=False
+)
+
+print(
+    "\nProcessed customers.csv saved to data/processed/"
+)
+
+print("\n=== CUSTOMER PREPARATION COMPLETED ===")
+print(f"Total Customers: {len(customers)}")
+
+print(
+    f"Recency Range: "
+    f"{customers['days_since_last_purchase'].min()} "
+    f"to "
+    f"{customers['days_since_last_purchase'].max()} days"
+)

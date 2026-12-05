@@ -1,192 +1,324 @@
-import pandas as pd
 import os
+import pandas as pd
 
-def customer_analytics():
 
-    print("Starting Customer Analytics...")
+# =====================================================
+# SETUP
+# =====================================================
 
-    os.makedirs('data/analytics', exist_ok=True)
+print("Starting Customer Analytics...")
 
-    # =====================================
-    # Load Data
-    # =====================================
+os.makedirs("data/analytics", exist_ok=True)
 
-    sales = pd.read_csv(
-        'data/curated/sales_curated.csv'
+sales = pd.read_csv(
+    "data/curated/sales_curated.csv"
+)
+
+customers = pd.read_csv(
+    "data/processed/customers.csv"
+)
+
+sales["order_date"] = pd.to_datetime(
+    sales["order_date"]
+)
+
+snapshot_date = (
+    sales["order_date"].max()
+    + pd.Timedelta(days=1)
+)
+
+print(f"Snapshot Date: {snapshot_date}")
+
+
+# =====================================================
+# CUSTOMER PURCHASE BEHAVIOUR
+# =====================================================
+
+customer_behaviour = (
+    sales.groupby("customer_id")
+    .agg(
+        total_orders=("so_id", "nunique"),
+        total_quantity=("quantity", "sum"),
+        total_revenue=("line_grand_total", "sum")
     )
+    .reset_index()
+)
 
-    customers = pd.read_csv(
-        'data/processed/customers.csv'
+customer_behaviour.to_csv(
+    "data/analytics/customer_purchase_behaviour.csv",
+    index=False
+)
+
+print("customer_purchase_behaviour.csv created")
+
+
+# =====================================================
+# RFM ANALYSIS
+# =====================================================
+
+rfm = (
+    sales.groupby("customer_id")
+    .agg(
+        Recency=(
+            "order_date",
+            lambda x: (snapshot_date - x.max()).days
+        ),
+        Frequency=("so_id", "nunique"),
+        Monetary=("line_grand_total", "sum")
     )
+    .reset_index()
+)
 
-    sales['order_date'] = pd.to_datetime(
-        sales['order_date']
-    )
+rfm.to_csv(
+    "../data/analytics/customer_rfm.csv",
+    index=False
+)
 
-    # =====================================
-    # 1. Customer Purchase Behaviour
-    # =====================================
+print("customer_rfm.csv created")
 
-    customer_behaviour = (
-        sales.groupby('customer_id')
-        .agg(
-            total_orders=('so_id', 'nunique'),
-            total_quantity=('quantity', 'sum'),
-            total_revenue=('line_grand_total', 'sum')
-        )
-        .reset_index()
-    )
 
-    customer_behaviour.to_csv(
-        'data/analytics/customer_purchase_behaviour.csv',
-        index=False
-    )
+# =====================================================
+# CUSTOMER SEGMENTS
+# =====================================================
 
-    # =====================================
-    # 2. RFM Analysis
-    # =====================================
+rfm["segment"] = "Bronze"
 
-    snapshot_date = (
-        sales['order_date'].max()
-        + pd.Timedelta(days=1)
-    )
+rfm.loc[
+    rfm["Monetary"]
+    >= rfm["Monetary"].quantile(0.50),
+    "segment"
+] = "Silver"
 
-    rfm = (
-        sales.groupby('customer_id')
-        .agg({
-            'order_date':
-            lambda x:
-            (snapshot_date - x.max()).days,
+rfm.loc[
+    rfm["Monetary"]
+    >= rfm["Monetary"].quantile(0.80),
+    "segment"
+] = "Gold"
 
-            'so_id':'nunique',
+rfm.to_csv(
+    "../data/analytics/customer_segments.csv",
+    index=False
+)
 
-            'line_grand_total':'sum'
-        })
-    )
+print("customer_segments.csv created")
 
-    rfm.columns = [
-        'Recency',
-        'Frequency',
-        'Monetary'
+
+# =====================================================
+# CUSTOMER LIFETIME VALUE
+# =====================================================
+
+customers["clv"] = (
+    customers["total_purchase_value"]
+    /
+    customers["customer_tenure_years"].replace(0, 1)
+)
+
+customers[
+    ["customer_id", "clv"]
+].to_csv(
+    "../data/analytics/customer_clv.csv",
+    index=False
+)
+
+print("customer_clv.csv created")
+
+
+# =====================================================
+# CUSTOMER RETENTION
+# =====================================================
+
+customers["retention_status"] = "Lost"
+
+customers.loc[
+    customers["days_since_last_purchase"] <= 365,
+    "retention_status"
+] = "At Risk"
+
+customers.loc[
+    customers["days_since_last_purchase"] <= 180,
+    "retention_status"
+] = "Active"
+
+customers[
+    [
+        "customer_id",
+        "retention_status"
     ]
+].to_csv(
+    "../data/analytics/customer_retention.csv",
+    index=False
+)
 
-    rfm = rfm.reset_index()
+print("customer_retention.csv created")
 
-    rfm.to_csv(
-        'data/analytics/customer_rfm.csv',
-        index=False
+
+# =====================================================
+# CUSTOMER CHURN
+# =====================================================
+
+customers["churn_status"] = pd.cut(
+    customers["days_since_last_purchase"],
+    bins=[0, 90, 180, 365, 10000],
+    labels=[
+        "Active",
+        "At Risk",
+        "High Risk",
+        "Lost"
+    ],
+    include_lowest=True
+)
+
+customers[
+    [
+        "customer_id",
+        "churn_status"
+    ]
+].to_csv(
+    "../data/analytics/customer_churn.csv",
+    index=False
+)
+
+print("customer_churn.csv created")
+
+
+# =====================================================
+# HIGH VALUE CUSTOMERS
+# =====================================================
+
+high_value = (
+    customers.sort_values(
+        "total_purchase_value",
+        ascending=False
     )
+    .head(20)
+)
 
-    # =====================================
-    # 3. Customer Segmentation
-    # =====================================
+high_value.to_csv(
+    "../data/analytics/high_value_customers.csv",
+    index=False
+)
 
-    rfm['segment'] = 'Bronze'
+print("high_value_customers.csv created")
 
-    rfm.loc[
-        rfm['Monetary']
-        > rfm['Monetary'].quantile(.50),
-        'segment'
-    ] = 'Silver'
 
-    rfm.loc[
-        rfm['Monetary']
-        > rfm['Monetary'].quantile(.80),
-        'segment'
-    ] = 'Gold'
+# =====================================================
+# CREDIT RISK
+# =====================================================
 
-    rfm.to_csv(
-        'data/analytics/customer_segments.csv',
-        index=False
-    )
+customers["credit_risk"] = "Low"
 
-    # =====================================
-    # 4. Customer Lifetime Value
-    # =====================================
+customers.loc[
+    customers["credit_utilization_pct"] > 0.80,
+    "credit_risk"
+] = "High"
 
-    customers['clv'] = (
-        customers['total_purchase_value']
-        /
-        customers['customer_tenure_years']
-    )
+customers.loc[
+    customers["credit_utilization_pct"] > 0.95,
+    "credit_risk"
+] = "Critical"
 
-    customers[
-        ['customer_id', 'clv']
-    ].to_csv(
-        'data/analytics/customer_clv.csv',
-        index=False
-    )
+customers[
+    [
+        "customer_id",
+        "credit_risk"
+    ]
+].to_csv(
+    "../data/analytics/customer_credit_risk.csv",
+    index=False
+)
 
-    # =====================================
-    # 5. Customer Retention
-    # =====================================
+print("customer_credit_risk.csv created")
 
-    customers['retained'] = (
-        customers['days_since_last_purchase']
-        <= 90
-    ).astype(int)
 
-    customers[
-        ['customer_id', 'retained']
-    ].to_csv(
-        'data/analytics/customer_retention.csv',
-        index=False
-    )
+# =====================================================
+# DASHBOARD SUMMARY
+# =====================================================
 
-    # =====================================
-    # 6. Customer Churn
-    # =====================================
+customer_summary = pd.DataFrame({
+    "metric": [
+        "Total Customers",
+        "Average CLV",
+        "Active Customers",
+        "At Risk Customers",
+        "High Risk Customers",
+        "Lost Customers"
+    ],
+    "value": [
+        len(customers),
+        round(customers["clv"].mean(), 2),
+        (customers["churn_status"] == "Active").sum(),
+        (customers["churn_status"] == "At Risk").sum(),
+        (customers["churn_status"] == "High Risk").sum(),
+        (customers["churn_status"] == "Lost").sum()
+    ]
+})
 
-    customers['churn_risk'] = (
-        customers['days_since_last_purchase']
-        > 180
-    ).astype(int)
+customer_summary.to_csv(
+    "../data/analytics/customer_summary.csv",
+    index=False
+)
 
-    customers[
-        ['customer_id', 'churn_risk']
-    ].to_csv(
-        'data/analytics/customer_churn.csv',
-        index=False
-    )
+print("customer_summary.csv created")
 
-    # =====================================
-    # 7. High Value Customers
-    # =====================================
 
-    high_value = (
-        customers.sort_values(
-            'total_purchase_value',
-            ascending=False
-        )
-        .head(20)
-    )
+# =====================================================
+# VALIDATION
+# =====================================================
 
-    high_value.to_csv(
-        'data/analytics/high_value_customers.csv',
-        index=False
-    )
+print("\n==============================")
+print("CUSTOMER ANALYTICS SUMMARY")
+print("==============================")
 
-    # =====================================
-    # 8. Customer Credit Risk
-    # =====================================
+print(
+    "\nDays Since Last Purchase:"
+)
+print(
+    customers["days_since_last_purchase"]
+    .describe()
+)
 
-    customers['credit_risk'] = 'Low'
+print(
+    "\nChurn Distribution:"
+)
+print(
+    customers["churn_status"]
+    .value_counts(dropna=False)
+)
 
-    customers.loc[
-        customers[
-            'credit_utilization_pct'
-        ] > 0.80,
-        'credit_risk'
-    ] = 'High'
+print(
+    "\nRetention Distribution:"
+)
+print(
+    customers["retention_status"]
+    .value_counts()
+)
 
-    customers[
-        ['customer_id', 'credit_risk']
-    ].to_csv(
-        'data/analytics/customer_credit_risk.csv',
-        index=False
-    )
+print(
+    "\nCredit Risk Distribution:"
+)
+print(
+    customers["credit_risk"]
+    .value_counts()
+)
 
-    print("\nCustomer Analytics Completed!")
+print(
+    "\nCustomer Segments:"
+)
+print(
+    rfm["segment"]
+    .value_counts()
+)
 
-if __name__ == "__main__":
-    customer_analytics()
+print("\nAnalytics Files Generated Successfully")
+
+print("""
+1. customer_purchase_behaviour.csv
+2. customer_rfm.csv
+3. customer_segments.csv
+4. customer_clv.csv
+5. customer_retention.csv
+6. customer_churn.csv
+7. high_value_customers.csv
+8. customer_credit_risk.csv
+9. customer_summary.csv
+""")
