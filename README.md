@@ -24,6 +24,10 @@ Identify business risks
 Project Architecture
 Data Sources ↓ Data Preparation & Validation ↓ Analytics Processing ↓ Business KPIs ↓ Power BI Dashboards ↓ Executive Decision Support
 
+Data Quality Check
+Run `python scripts/check_inventory_quality.py` from the repository root before preparing inventory data. The check validates required columns, location keys, numeric stock values, and stock capacity; it exits with an error when it finds invalid rows.
+The current raw inventory data has 180 rows where `current_stock` exceeds `max_stock`, so the check reports this issue until the source data is corrected.
+
 Analytics Modules
 Inventory Analytics
 Product Performance Analysis
